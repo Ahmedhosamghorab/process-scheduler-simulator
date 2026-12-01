@@ -1,31 +1,12 @@
 import type { ProcessFormData } from '../types/process';
 
-export function validateProcess(data: ProcessFormData): string[] {
-  const errors: string[] = [];
+/** Which field is wrong. The interface turns these into messages in the chosen language. */
+export type ProcessError = 'arrival' | 'burst' | 'priority';
 
-  if (data.arrivalTime < 0 || !Number.isInteger(data.arrivalTime)) {
-    errors.push('Arrival time must be a non-negative integer.');
-  }
-  if (data.burstTime <= 0 || !Number.isInteger(data.burstTime)) {
-    errors.push('Burst time must be a positive integer.');
-  }
-  if (data.priority < 0 || !Number.isInteger(data.priority)) {
-    errors.push('Priority must be a non-negative integer.');
-  }
-
+export function validateProcess(data: ProcessFormData): ProcessError[] {
+  const errors: ProcessError[] = [];
+  if (data.arrivalTime < 0 || !Number.isInteger(data.arrivalTime)) errors.push('arrival');
+  if (data.burstTime <= 0 || !Number.isInteger(data.burstTime)) errors.push('burst');
+  if (data.priority < 0 || !Number.isInteger(data.priority)) errors.push('priority');
   return errors;
-}
-
-export function validateTimeQuantum(quantum: number): string | null {
-  if (quantum <= 0 || !Number.isInteger(quantum)) {
-    return 'Time quantum must be a positive integer.';
-  }
-  return null;
-}
-
-export function validateContextSwitchTime(time: number): string | null {
-  if (time < 0 || !Number.isInteger(time)) {
-    return 'Context switch time must be a non-negative integer.';
-  }
-  return null;
 }

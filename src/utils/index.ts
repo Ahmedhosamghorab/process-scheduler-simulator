@@ -1,3 +1,3 @@
 export { calculateMetrics } from './metrics';
-export { validateProcess, validateTimeQuantum, validateContextSwitchTime } from './validation';
-export { generateRandomProcesses, processesToJson, jsonToProcesses } from './processGenerator';
+export { validateProcess } from './validation';
+export { generateRandomProcesses } from './processGenerator';

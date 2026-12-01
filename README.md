@@ -41,9 +41,9 @@ For an exhaustive breakdown of the project concept, educational philosophy, oper
 - **Process Manager**:
   - Create, edit, and delete processes with input validation.
   - 1-Click randomized workload generator with realistic process names.
-  - **Import & Export as JSON** for reproducible testing and problem sets.
+  - Example workloads to load in one click: Convoy, Interactive and Batch.
 - **Modern OS-Inspired UI**:
-  - Dark and Light mode support with system preference detection.
+  - A single light theme styled like graph paper, after the Phase 1 slides.
   - Responsive layout built with Tailwind CSS and Lucide icons.
 
 ---
@@ -97,7 +97,9 @@ npm run preview
 ```
 src/
 ├── algorithms/                 # Pure algorithm implementations & unit tests
-│   ├── algorithms.test.ts      # 23 comprehensive Vitest unit tests
+│   ├── algorithms.test.ts      # Original unit tests
+│   ├── correctness.test.ts     # Textbook answers, slide 5 example, invariants on random workloads
+│   ├── preemptiveCore.ts       # Shared loop for SRTF and preemptive Priority
 │   ├── fcfs.ts                 # First Come First Served
 │   ├── sjf.ts                  # Shortest Job First
 │   ├── srtf.ts                 # Shortest Remaining Time First
@@ -107,31 +109,43 @@ src/
 ├── engine/                     # Scheduling execution pipeline
 │   └── simulationEngine.ts     # Dispatches algorithms & handles context switches
 ├── hooks/                      # Custom hooks for state and simulation
-│   ├── useProcesses.ts         # Process CRUD, validation, import/export
-│   ├── useSimulation.ts        # Timeline playback controller
-│   └── useTheme.ts             # Dark/Light theme manager
+│   ├── useProcesses.ts         # Process CRUD, validation, presets
+│   └── useSimulation.ts        # Timeline playback controller
 ├── types/                      # TypeScript definitions (Process, Config, Segments)
-├── utils/                      # Metrics calculation, color mapping, generator
+├── utils/                      # Metrics, colours, random generator, example workloads
+├── data/                       # Algorithm summaries, team, state labels
 ├── components/                 # UI components
-│   ├── layout/                 # Navigation header
+│   ├── layout/                 # Header and footer (team credits)
 │   ├── processes/              # Process forms, tables, and manager
 │   ├── scheduler/              # Algorithm config panel
-│   ├── simulation/             # Controls & ready queue
+│   ├── simulation/             # Playback bar, state board, CPU panel
 │   ├── charts/                 # Interactive Gantt chart
 │   └── metrics/                # Metrics table
 └── pages/                      # Main views
-    ├── Dashboard.tsx           # High-level overview
-    ├── Simulator.tsx           # Primary interactive simulation workspace
-    └── Comparison.tsx          # Multi-algorithm benchmark & charts
+    ├── Simulator.tsx           # Workload, settings, playback, Gantt chart, results
+    ├── Comparison.tsx          # All five algorithms on one workload
+    └── Guide.tsx               # How it works, formulas, team
 ```
 
 ---
 
 ## 🧪 Testing Coverage
 
-The project includes 23 unit tests verifying:
+The project includes 44 unit tests. They check:
 - Accurate execution order across simultaneous and staggered arrivals.
 - Preemption mechanics under SRTF and Preemptive Priority.
 - Accurate Round Robin queue cycling and quantum exhaustion.
 - Idle CPU duration and context-switch overhead insertion.
 - Mathematical precision of $TAT$, $WT$, $RT$, CPU utilization, and throughput against standard textbook values.
+- The worked example from slide 5 of the Phase 1 deck, for FCFS, SJF, SRTF and RR.
+- Invariants on 300 random workloads for every algorithm, with and without switch cost: the timeline has no gaps, each process gets exactly its burst and never runs before it arrives, and the CPU never idles while a process is ready.
+
+---
+
+## Team
+
+| Name | ID | Role |
+|------|----|------|
+| Kareem Ashraf | 250100351 | React implementation: workspace and analytics |
+| Ahmed Hossam | 250100028 | React implementation: simulation core |
+| Mariam Khaled | 250100124 | Scheduling in real-world apps: research into features |

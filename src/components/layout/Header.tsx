@@ -1,82 +1,132 @@
-import { Cpu, Moon, Sun } from 'lucide-react';
+import { GraduationCap } from 'lucide-react';
+import { useI18n, LOCALES } from '../../i18n/context';
+import { FlagIcon } from './Flags';
 
-export interface HeaderProps {
-  theme: 'light' | 'dark';
-  toggleTheme: () => void;
-  currentPage: string;
-  setCurrentPage: (page: string) => void;
+export type Page = 'simulator' | 'compare' | 'guide';
+
+const PAGES: Page[] = ['simulator', 'compare', 'guide'];
+
+/** A tiny Gantt strip used as the logo: four highlighter blocks on a rule. */
+function Mark() {
+  return (
+    <svg viewBox="0 0 40 40" className="size-10 shrink-0" aria-hidden="true">
+      <rect x="1" y="1" width="38" height="38" rx="8" fill="var(--sheet)" stroke="var(--rule-strong)" strokeWidth="1.5" />
+      <rect x="6" y="14" width="10" height="12" rx="2" fill="#BFDDFF" stroke="#2F6FDE" />
+      <rect x="16" y="14" width="6" height="12" rx="2" fill="#FFC9D6" stroke="#C2185B" />
+      <rect x="22" y="14" width="4" height="12" rx="2" fill="#BDEFD3" stroke="#1A7F37" />
+      <rect x="26" y="14" width="8" height="12" rx="2" fill="#BFDDFF" stroke="#2F6FDE" />
+      <line x1="24" y1="9" x2="24" y2="31" stroke="var(--cursor)" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  );
 }
 
-const NAV_ITEMS: ReadonlyArray<{ id: string; label: string }> = [
-  { id: 'dashboard', label: 'Dashboard' },
-  { id: 'simulator', label: 'Simulator' },
-  { id: 'comparison', label: 'Comparison' },
-];
-
 export function Header({
-  theme,
-  toggleTheme,
-  currentPage,
-  setCurrentPage,
-}: HeaderProps) {
-  const isDark = theme === 'dark';
+  page,
+  setPage,
+  wide = false,
+  tutorialOn,
+  onToggleTutorial,
+}: {
+  page: Page;
+  setPage: (page: Page) => void;
+  wide?: boolean;
+  tutorialOn: boolean;
+  onToggleTutorial: () => void;
+}) {
+  const { t, locale, setLocale } = useI18n();
 
   return (
-    <header className="sticky top-0 z-40 w-full border-b border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-950/90 backdrop-blur-md transition-colors">
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:h-16 sm:flex-nowrap sm:px-6 sm:py-0 lg:px-8">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-blue-600 dark:from-indigo-500 dark:to-cyan-500 text-white shadow-sm ring-1 ring-inset ring-white/20">
-            <Cpu className="h-5 w-5" aria-hidden="true" />
-          </div>
-          <div className="flex flex-col">
-            <h1 className="text-base font-semibold tracking-tight text-slate-900 dark:text-slate-100 sm:text-lg leading-tight">
-              CPU Scheduler
-            </h1>
-            <p className="font-mono text-xs text-slate-500 dark:text-slate-400 leading-tight">
-              Process Scheduling Simulator
+    <header className="border-b border-rule bg-sheet/90 backdrop-blur-sm">
+      <div
+        className={`mx-auto flex flex-wrap items-center gap-x-5 gap-y-3 px-4 pt-3 sm:px-6 lg:flex-nowrap lg:pb-0 ${
+          wide ? 'lg:px-5' : 'max-w-[1440px]'
+        }`}
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-3 pb-1">
+          <Mark />
+          <div className="min-w-0">
+            <h1 className="text-lg leading-tight sm:text-2xl">{t.appTitle}</h1>
+            <p className="hidden text-sm text-ink-soft sm:block" title={t.tagline}>
+              {t.byline(t.team.map(m => m.name))}
             </p>
           </div>
         </div>
 
-        <nav
-          aria-label="Primary navigation"
-          className="order-3 flex w-full items-center justify-center gap-1 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-100/90 dark:bg-slate-900/90 p-1 sm:order-2 sm:w-auto"
-        >
-          {NAV_ITEMS.map((item) => {
-            const isActive = currentPage === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setCurrentPage(item.id)}
-                aria-current={isActive ? 'page' : undefined}
-                className={`flex-1 sm:flex-initial rounded-md px-3.5 py-1.5 text-sm font-medium transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:focus-visible:ring-cyan-400 ${
-                  isActive
-                    ? 'bg-white dark:bg-slate-800 text-indigo-600 dark:text-cyan-400 shadow-sm ring-1 ring-slate-200/70 dark:ring-slate-700'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100'
-                }`}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </nav>
-
-        <div className="order-2 flex items-center gap-2 sm:order-3">
+        <div className="order-2 flex w-full items-center justify-between gap-2 pb-1 sm:w-auto sm:justify-start lg:order-3">
           <button
             type="button"
-            onClick={toggleTheme}
-            aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-            title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 shadow-xs transition-colors hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:focus-visible:ring-cyan-400"
+            id="tutorial-toggle"
+            onClick={onToggleTutorial}
+            aria-pressed={tutorialOn}
+            title={tutorialOn ? t.tutorial.on : t.tutorial.off}
+            className={`flex min-h-10 items-center gap-2 rounded-md border px-2.5 text-sm font-bold transition-colors ${
+              tutorialOn ? 'border-pen bg-pen text-pen-ink' : 'border-rule text-ink-soft hover:bg-sunk hover:text-ink'
+            }`}
           >
-            {isDark ? (
-              <Sun className="h-4 w-4 text-amber-400" aria-hidden="true" />
-            ) : (
-              <Moon className="h-4 w-4 text-slate-700" aria-hidden="true" />
-            )}
+            <GraduationCap className="size-4" aria-hidden="true" />
+            <span>{t.tutorial.toggle}</span>
+            <span
+              className={`relative h-4 w-7 rounded-full border ${tutorialOn ? 'border-pen-ink/60 bg-pen-ink/25' : 'border-rule bg-sunk'}`}
+              aria-hidden="true"
+            >
+              <span
+                className={`absolute top-1/2 size-3 -translate-y-1/2 rounded-full transition-[inset-inline-start] ${
+                  tutorialOn ? 'start-[calc(100%-0.8rem)] bg-pen-ink' : 'start-0.5 bg-ink-faint'
+                }`}
+              />
+            </span>
           </button>
+
+          <div role="radiogroup" aria-label={t.lang.label} className="flex rounded-md border border-rule p-0.5">
+            {LOCALES.map(l => {
+              const active = l.id === locale;
+              return (
+                <button
+                  key={l.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  lang={l.id}
+                  title={t.lang[l.id]}
+                  aria-label={t.lang[l.id]}
+                  onClick={() => setLocale(l.id)}
+                  className={`grid h-9 w-10 place-items-center rounded transition-colors ${
+                    active ? 'bg-pen-wash ring-2 ring-pen' : 'opacity-70 hover:bg-sunk hover:opacity-100'
+                  }`}
+                >
+                  <FlagIcon flag={l.flag} className="ring-1 ring-black/10" />
+                </button>
+              );
+            })}
+          </div>
         </div>
+
+        <nav
+          id="page-nav"
+          aria-label={t.nav.label}
+          className="order-3 -mx-4 w-[calc(100%+2rem)] scroll-x overflow-y-hidden px-4 sm:mx-0 sm:w-full lg:order-2 lg:w-auto"
+        >
+          <ul className="flex min-w-max gap-1">
+            {PAGES.map(id => {
+              const active = id === page;
+              return (
+                <li key={id}>
+                  <button
+                    type="button"
+                    onClick={() => setPage(id)}
+                    aria-current={active ? 'page' : undefined}
+                    className={`relative -mb-px min-h-11 rounded-t-md border border-b-0 px-4 text-[0.95rem] font-bold transition-colors ${
+                      active ? 'border-rule bg-paper text-ink' : 'border-transparent text-ink-soft hover:text-ink'
+                    }`}
+                  >
+                    {t.nav[id]}
+                    {active && <span className="absolute inset-x-3 bottom-0 h-[3px] rounded-full bg-pen" aria-hidden="true" />}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </nav>
       </div>
     </header>
   );

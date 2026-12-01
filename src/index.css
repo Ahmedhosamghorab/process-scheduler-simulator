@@ -1,29 +1,278 @@
 @import "tailwindcss";
 
+/*
+ * Tokens. The look comes from the Phase 1 deck: graph paper, ink, a blue pen,
+ * highlighter pastels and a red time cursor. Light mode only.
+ */
 :root {
-  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  --paper: #fbfcfe;
+  --sheet: #ffffff;
+  --sheet-sunk: #f3f6fa;
+  --grid-minor: #eaf0f7;
+  --grid-major: #dbe4ef;
+  --ink: #1f2328;
+  --ink-soft: #57606a;
+  --ink-faint: #8c959f;
+  --rule: #c9d1db;
+  --rule-strong: #1f2328;
+  --pen: #2f6fde;
+  --pen-ink: #ffffff;
+  --pen-wash: #e3edfc;
+  --cursor: #d1242f;
+  --ok: #1a7f37;
+  --ok-wash: #dcf5e4;
+  --warn-wash: #fff1a8;
+  --bad: #cf222e;
+  --bad-wash: #ffe5e8;
+  --idle-hatch: #c9d1db;
+  --switch-fill: #fff1a8;
+  --switch-stroke: #b08800;
+
+  color-scheme: light;
+}
+
+::selection {
+  color: black;
+  background-color: gold;
+}
+
+@theme {
+  --font-display: "Young Serif", "Noto Naskh Arabic", "Bookman Old Style", Georgia, serif;
+  --font-sans: "Atkinson Hyperlegible", "IBM Plex Sans Arabic", system-ui, sans-serif;
+  --font-mono: "Courier Prime", "IBM Plex Sans Arabic", "Courier New", ui-monospace, monospace;
+
+  --color-paper: var(--paper);
+  --color-sheet: var(--sheet);
+  --color-sunk: var(--sheet-sunk);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-ink-faint: var(--ink-faint);
+  --color-rule: var(--rule);
+  --color-rule-strong: var(--rule-strong);
+  --color-pen: var(--pen);
+  --color-pen-ink: var(--pen-ink);
+  --color-pen-wash: var(--pen-wash);
+  --color-cursor: var(--cursor);
+  --color-ok: var(--ok);
+  --color-ok-wash: var(--ok-wash);
+  --color-warn-wash: var(--warn-wash);
+  --color-bad: var(--bad);
+  --color-bad-wash: var(--bad-wash);
+}
+
+@layer base {
+html {
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  text-size-adjust: 100%;
 }
 
 body {
   margin: 0;
+  color: var(--ink);
+  background-color: var(--paper);
+  /* Graph paper: a 6px minor grid with a heavier line every 30px. */
+  background-image:
+    linear-gradient(var(--grid-major) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-major) 1px, transparent 1px),
+    linear-gradient(var(--grid-minor) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-minor) 1px, transparent 1px);
+  background-size: 120px 120px, 120px 120px, 24px 24px, 24px 24px;
+  background-attachment: fixed;
+  line-height: 1.5;
 }
 
-/* Custom scrollbar */
-.scrollbar-thin::-webkit-scrollbar {
-  height: 6px;
+/* Arabic script needs a little more room between lines and no letter-spacing. */
+:lang(ar) body {
+  line-height: 1.65;
+}
+:lang(ar) h1,
+:lang(ar) h2,
+:lang(ar) h3 {
+  letter-spacing: 0;
+  line-height: 1.35;
 }
 
-.scrollbar-thin::-webkit-scrollbar-track {
-  background: transparent;
+h1, h2, h3 {
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: -0.005em;
+  text-wrap: balance;
 }
 
-.scrollbar-thin::-webkit-scrollbar-thumb {
-  background-color: rgba(156, 163, 175, 0.5);
-  border-radius: 3px;
+:focus-visible {
+  outline: 2px solid var(--pen);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
-.scrollbar-thin::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(156, 163, 175, 0.8);
+button:not(:disabled),
+[role="button"],
+select,
+label[for] {
+  cursor: pointer;
+}
+
+}
+
+@layer components {
+/* A sheet of paper laid on the grid: ink-ruled, no drop shadow. */
+.sheet {
+  position: relative;
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+}
+
+/* Number inputs: hide spinners, the steppers we draw are bigger targets. */
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.field {
+  width: 100%;
+  min-height: 40px;
+  padding: 0.45rem 0.7rem;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: 0.95rem;
+  transition: border-color 120ms ease;
+}
+.field:hover {
+  border-color: var(--ink-faint);
+}
+.field:focus {
+  outline: none;
+  border-color: var(--pen);
+  box-shadow: 0 0 0 3px var(--pen-wash);
+}
+.field[aria-invalid="true"] {
+  border-color: var(--bad);
+}
+
+.scroll-x {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--rule) transparent;
+}
+
+/* Idle CPU: pencil hatching instead of a flat grey block. */
+.hatch {
+  background-color: var(--sheet-sunk);
+  background-image: repeating-linear-gradient(
+    135deg,
+    var(--idle-hatch) 0 1px,
+    transparent 1px 6px
+  );
+}
+
+/* A ring that pulses once around a process involved in the current step. */
+.chip-flash {
+  position: absolute;
+  inset: -4px;
+  border: 2px solid;
+  border-radius: 9px;
+  pointer-events: none;
+  animation: chip-flash 0.9s ease-out forwards;
+}
+
+/* Dashes that run along the "back to the queue" arrow while it is in use. */
+.stage-flow {
+  animation: stage-flow 0.8s linear infinite;
+}
+
+/*
+ * Simulator layout. Phones stack everything in reading order. From lg up the
+ * page fills the window exactly: scheduler and results scroll on the left,
+ * the live view sits in the middle, and the workload sits on the right
+ * (below the settings when there are only two columns).
+ */
+.sim-grid {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "sched" "work" "play" "stage" "gantt" "results";
+}
+.sim-left { display: contents; }
+.sim-sched { grid-area: sched; }
+.sim-results { grid-area: results; }
+.sim-work { grid-area: work; }
+.sim-play { grid-area: play; }
+.sim-stage { grid-area: stage; }
+.sim-gantt { grid-area: gantt; }
+
+@media (min-width: 64rem) {
+  .sim-grid {
+    height: 100%;
+    min-height: 0;
+    grid-template-columns: 21rem minmax(0, 1fr);
+    grid-template-rows: auto auto auto minmax(0, 1fr);
+    /* Two columns: the left one is split, settings and results on top, workload below. */
+    grid-template-areas:
+      "left play"
+      "left stage"
+      "work gantt"
+      "work .";
+  }
+  .sim-left {
+    display: grid;
+    align-content: start;
+    gap: 1rem;
+    grid-area: left;
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+  /* Inside the left column the panels just stack. */
+  .sim-left > * {
+    grid-area: auto;
+  }
+  .sim-work {
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+}
+
+@media (min-width: 80rem) {
+  .sim-grid {
+    grid-template-columns: 21rem minmax(0, 1fr) 22rem;
+    grid-template-rows: auto auto auto minmax(0, 1fr);
+    grid-template-areas:
+      "left play work"
+      "left stage work"
+      "left gantt work"
+      "left . work";
+  }
+}
+
+}
+
+@keyframes chip-flash {
+  from { opacity: 1; transform: scale(0.96); }
+  to { opacity: 0; transform: scale(1.18); }
+}
+
+@keyframes stage-flow {
+  to { stroke-dashoffset: -22; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

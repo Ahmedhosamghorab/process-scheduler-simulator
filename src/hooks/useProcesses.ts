@@ -1,40 +1,46 @@
 import { useState, useCallback } from 'react';
 import type { Process, ProcessFormData } from '../types';
-import { validateProcess } from '../utils/validation';
-import { generateRandomProcesses, processesToJson, jsonToProcesses } from '../utils/processGenerator';
+import { validateProcess, type ProcessError } from '../utils/validation';
+import { generateRandomProcesses } from '../utils/processGenerator';
+import { DEFAULT_WORKLOAD, presetToProcesses, type WorkloadPreset } from '../utils/presets';
+
+const nextPidAfter = (list: Process[]) => list.reduce((max, p) => Math.max(max, p.pid), 0) + 1;
 
 export function useProcesses() {
-  const [processes, setProcesses] = useState<Process[]>([]);
-  const [nextPid, setNextPid] = useState(1);
+  // Open on the worked example from the slides so there is something to play straight away.
+  const [processes, setProcesses] = useState<Process[]>(() => presetToProcesses(DEFAULT_WORKLOAD));
 
-  const addProcess = useCallback((data: ProcessFormData): string[] => {
+  const addProcess = useCallback((data: ProcessFormData): ProcessError[] => {
     const errors = validateProcess(data);
     if (errors.length > 0) return errors;
-
-    const newProcess: Process = {
-      pid: nextPid,
-      arrivalTime: data.arrivalTime,
-      burstTime: data.burstTime,
-      priority: data.priority,
-      remainingTime: data.burstTime,
-      state: 'new',
-      name: data.name || `P${nextPid}`,
-    };
-
-    setProcesses(prev => [...prev, newProcess]);
-    setNextPid(prev => prev + 1);
+    setProcesses(prev => {
+      const pid = nextPidAfter(prev);
+      return [
+        ...prev,
+        {
+          pid,
+          arrivalTime: data.arrivalTime,
+          burstTime: data.burstTime,
+          priority: data.priority,
+          remainingTime: data.burstTime,
+          state: 'new',
+          name: data.name?.trim() || `P${pid}`,
+        },
+      ];
+    });
     return [];
-  }, [nextPid]);
+  }, []);
 
-  const editProcess = useCallback((pid: number, data: ProcessFormData): string[] => {
+  const editProcess = useCallback((pid: number, data: ProcessFormData): ProcessError[] => {
     const errors = validateProcess(data);
     if (errors.length > 0) return errors;
-
-    setProcesses(prev => prev.map(p =>
-      p.pid === pid
-        ? { ...p, ...data, remainingTime: data.burstTime, name: data.name || p.name }
-        : p
-    ));
+    setProcesses(prev =>
+      prev.map(p =>
+        p.pid === pid
+          ? { ...p, ...data, remainingTime: data.burstTime, name: data.name?.trim() || p.name }
+          : p
+      )
+    );
     return [];
   }, []);
 
@@ -42,41 +48,26 @@ export function useProcesses() {
     setProcesses(prev => prev.filter(p => p.pid !== pid));
   }, []);
 
-  const clearProcesses = useCallback(() => {
-    setProcesses([]);
-    setNextPid(1);
-  }, []);
+  const clearProcesses = useCallback(() => setProcesses([]), []);
 
   const generateRandom = useCallback((count: number) => {
-    const newProcesses = generateRandomProcesses(count, nextPid);
-    setProcesses(prev => [...prev, ...newProcesses]);
-    setNextPid(prev => prev + count);
-  }, [nextPid]);
-
-  const exportProcesses = useCallback(() => {
-    return processesToJson(processes);
-  }, [processes]);
-
-  const importProcesses = useCallback((json: string): string | null => {
-    try {
-      const imported = jsonToProcesses(json);
-      const maxPid = imported.reduce((max, p) => Math.max(max, p.pid), 0);
-      setProcesses(imported);
-      setNextPid(maxPid + 1);
-      return null;
-    } catch (err) {
-      return err instanceof Error ? err.message : 'Failed to import processes';
-    }
+    setProcesses(generateRandomProcesses(count, 1));
   }, []);
+
+  const loadPreset = useCallback((preset: WorkloadPreset) => {
+    setProcesses(presetToProcesses(preset));
+  }, []);
+
+  const replaceProcesses = useCallback((list: Process[]) => setProcesses(list), []);
 
   return {
     processes,
+    replaceProcesses,
     addProcess,
     editProcess,
     deleteProcess,
     clearProcesses,
     generateRandom,
-    exportProcesses,
-    importProcesses,
+    loadPreset,
   };
 }

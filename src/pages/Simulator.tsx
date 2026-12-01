@@ -1,167 +1,143 @@
+import { useMemo } from 'react';
 import type { Process, ProcessFormData, SchedulerConfig } from '../types';
 import type { SimulationController } from '../hooks/useSimulation';
+import type { WorkloadPreset } from '../utils/presets';
 import ProcessManager from '../components/processes/ProcessManager';
 import SchedulerConfigPanel from '../components/scheduler/SchedulerConfig';
-import SimulationControls from '../components/simulation/SimulationControls';
+import PlaybackBar from '../components/simulation/PlaybackBar';
 import GanttChart from '../components/charts/GanttChart';
-import ReadyQueue from '../components/simulation/ReadyQueue';
+import SchedulerStage from '../components/simulation/SchedulerStage';
+import { CurrentStep } from '../components/simulation/Narration';
 import MetricsTable from '../components/metrics/MetricsTable';
+import { Sheet } from '../components/ui';
+import { useI18n } from '../i18n/context';
+import type { Dict } from '../i18n/en';
+import type { ProcessError } from '../utils/validation';
 
-interface SimulatorProps {
+export interface SimulatorProps {
   processes: Process[];
-  addProcess: (data: ProcessFormData) => string[];
-  editProcess: (pid: number, data: ProcessFormData) => string[];
+  addProcess: (data: ProcessFormData) => ProcessError[];
+  editProcess: (pid: number, data: ProcessFormData) => ProcessError[];
   deleteProcess: (pid: number) => void;
   clearProcesses: () => void;
+  replaceProcesses: (list: Process[]) => void;
   generateRandom: (count: number) => void;
-  exportProcesses: () => string;
-  importProcesses: (json: string) => string | null;
+  loadPreset: (preset: WorkloadPreset) => void;
   config: SchedulerConfig;
   setConfig: (config: SchedulerConfig) => void;
   simulation: SimulationController;
 }
 
-export function Simulator({
-  processes,
-  addProcess,
-  editProcess,
-  deleteProcess,
-  clearProcesses,
-  generateRandom,
-  exportProcesses,
-  importProcesses,
-  config,
-  setConfig,
-  simulation,
-}: SimulatorProps) {
-  const maxTime = simulation.result?.timeline.length
-    ? simulation.result.timeline[simulation.result.timeline.length - 1].endTime
-    : 0;
-  const isAnimating = simulation.status === 'running' || simulation.status === 'paused';
+function scheduleTitle(config: SchedulerConfig, tr: Dict) {
+  return tr.scheduleTitle(tr.algo[config.algorithm].name, {
+    q: config.algorithm === 'rr' ? config.timeQuantum : undefined,
+    mode: config.algorithm === 'priority' ? config.priorityMode : undefined,
+    cost: config.enableContextSwitch ? config.contextSwitchTime : undefined,
+  });
+}
+
+export function Simulator(props: SimulatorProps) {
+  const { processes, config, simulation: sim } = props;
+  const { t: tr } = useI18n();
+  const nameOf = useMemo(() => {
+    const names = new Map(processes.map(p => [p.pid, p.name && p.name !== `P${p.pid}` ? p.name : `P${p.pid}`]));
+    return (pid: number) => names.get(pid) ?? `P${pid}`;
+  }, [processes]);
+
+  const timeline = sim.result?.timeline;
+  const t = sim.currentTime;
+  const remaining = useMemo(() => {
+    const burst = new Map(processes.map(p => [p.pid, p.burstTime]));
+    return (pid: number) =>
+      (burst.get(pid) ?? 0) -
+      (timeline ?? []).reduce(
+        (sum, s) => (s.type === 'process' && s.pid === pid ? sum + Math.max(0, Math.min(s.endTime, t) - s.startTime) : sum),
+        0
+      );
+  }, [processes, timeline, t]);
+
+  const completion = useMemo(
+    () => new Map(sim.result?.processMetrics.map(m => [m.pid, m.completionTime]) ?? []),
+    [sim.result]
+  );
+
+  const playing = sim.status === 'running';
 
   return (
-    <div className="space-y-6">
-      {/* Simulation Controls */}
-      <SimulationControls
-        status={simulation.status}
-        currentTime={simulation.currentTime}
-        speed={simulation.speed}
-        maxTime={maxTime}
-        hasProcesses={processes.length > 0}
-        onStart={simulation.start}
-        onPause={simulation.pause}
-        onResume={simulation.resume}
-        onReset={simulation.reset}
-        onStepForward={simulation.stepForward}
-        onStepBackward={simulation.stepBackward}
-        onSetSpeed={simulation.setSpeed}
-      />
-
-      {/* Main Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left Column (2/3) */}
-        <div className="lg:col-span-2 space-y-6">
-          {/* Process Manager */}
-          <ProcessManager
-            processes={processes}
-            onAdd={addProcess}
-            onEdit={editProcess}
-            onDelete={deleteProcess}
-            onClear={clearProcesses}
-            onGenerate={generateRandom}
-            onExport={exportProcesses}
-            onImport={importProcesses}
-          />
-
-          {/* Gantt Chart */}
-          <div className="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm p-5">
-            <GanttChart
-              timeline={simulation.result?.timeline ?? []}
-              currentTime={simulation.currentTime}
-              isAnimating={isAnimating}
-            />
-          </div>
-
-          {/* Metrics */}
-          {simulation.result && (
-            <div className="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm p-5">
-              <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
-                Performance Metrics
-              </h2>
-              <MetricsTable
-                processMetrics={simulation.result.processMetrics}
-                overallMetrics={simulation.result.overallMetrics}
-              />
-            </div>
-          )}
+    <div className="sim-grid">
+      <div className="sim-left lg:-me-2 lg:pe-2 lg:pb-1">
+        <div className="sim-sched min-w-0">
+          <SchedulerConfigPanel config={config} onChange={props.setConfig} />
         </div>
-
-        {/* Right Column (1/3) */}
-        <div className="space-y-6">
-          {/* Scheduler Config */}
-          <SchedulerConfigPanel config={config} onChange={setConfig} />
-
-          {/* Ready Queue / Process States */}
-          <div className="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm p-5">
-            <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
-              Process States
-            </h2>
-            <ReadyQueue
+        <Sheet id="results" className="sim-results" title={tr.results.title} note={sim.result ? tr.results.note : undefined}>
+          {sim.result ? (
+            <MetricsTable
+              processMetrics={sim.result.processMetrics}
+              overallMetrics={sim.result.overallMetrics}
               processes={processes}
-              processStates={simulation.processStates}
+              currentTime={sim.currentTime}
             />
-          </div>
-
-          {/* CPU Status */}
-          {simulation.result && (
-            <div className="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm p-5">
-              <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-3">
-                CPU Status
-              </h2>
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm text-gray-500 dark:text-gray-400">Status</span>
-                  <span className={`text-sm font-medium ${
-                    simulation.status === 'running'
-                      ? 'text-green-600 dark:text-green-400'
-                      : simulation.status === 'paused'
-                      ? 'text-yellow-600 dark:text-yellow-400'
-                      : 'text-gray-600 dark:text-gray-300'
-                  }`}>
-                    {simulation.status === 'running' ? 'Executing' :
-                     simulation.status === 'paused' ? 'Paused' :
-                     simulation.status === 'completed' ? 'Done' : 'Idle'}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-sm text-gray-500 dark:text-gray-400">Utilization</span>
-                  <span className="text-sm font-medium text-gray-900 dark:text-white">
-                    {simulation.result.overallMetrics.cpuUtilization}%
-                  </span>
-                </div>
-                <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2.5">
-                  <div
-                    className="bg-blue-600 h-2.5 rounded-full transition-all duration-500"
-                    style={{ width: `${simulation.result.overallMetrics.cpuUtilization}%` }}
-                  />
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-sm text-gray-500 dark:text-gray-400">Throughput</span>
-                  <span className="text-sm font-medium text-gray-900 dark:text-white">
-                    {simulation.result.overallMetrics.throughput} proc/unit
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-sm text-gray-500 dark:text-gray-400">Context Switches</span>
-                  <span className="text-sm font-medium text-gray-900 dark:text-white">
-                    {simulation.result.overallMetrics.totalContextSwitches}
-                  </span>
-                </div>
-              </div>
-            </div>
+          ) : (
+            <p className="text-sm text-ink-soft">{tr.results.empty}</p>
           )}
-        </div>
+        </Sheet>
       </div>
+
+      <div className="sim-work min-w-0 lg:-me-2 lg:pe-2 lg:pb-1">
+        <ProcessManager
+          processes={processes}
+          processStates={sim.processStates}
+          onAdd={props.addProcess}
+          onEdit={props.editProcess}
+          onDelete={props.deleteProcess}
+          onClear={props.clearProcesses}
+          onRestore={props.replaceProcesses}
+          onGenerate={props.generateRandom}
+          onPreset={props.loadPreset}
+        />
+      </div>
+
+      <div className="sim-play min-w-0">
+        <PlaybackBar sim={sim} />
+      </div>
+
+      <Sheet
+        id="stage"
+        className="sim-stage"
+        title={tr.stage.title}
+        note={processes.length ? scheduleTitle(config, tr) : undefined}
+        bodyClassName="px-4 pt-5 pb-3 sm:px-5"
+      >
+        {processes.length > 0 ? (
+          <>
+            <SchedulerStage
+              processes={processes}
+              frame={sim.frame}
+              config={config}
+              remaining={remaining}
+              completion={completion}
+              speed={sim.speed}
+              playing={playing}
+            />
+            <div className="mt-2 border-t border-rule pt-2.5 lg:h-[5.5rem] lg:overflow-y-auto">
+              <CurrentStep frame={sim.frame} nameOf={nameOf} remaining={remaining} />
+            </div>
+          </>
+        ) : (
+          <p className="py-6 text-center text-ink-soft">{tr.stage.empty}</p>
+        )}
+      </Sheet>
+
+      <Sheet id="gantt" className="sim-gantt" title={tr.gantt.title} bodyClassName="px-4 pt-3 pb-3 sm:px-5">
+        <GanttChart
+          timeline={timeline ?? []}
+          processes={processes}
+          currentTime={sim.currentTime}
+          speed={sim.speed}
+          playing={playing}
+          onSeek={sim.seek}
+        />
+      </Sheet>
     </div>
   );
 }

@@ -59,7 +59,17 @@ export function calculateMetrics(
     };
   });
 
-  const totalContextSwitches = timeline.filter(s => s.type === 'context_switch').length;
+  // A context switch happens whenever the CPU moves from one process straight to
+  // a different one. Counting it this way gives the same number whether or not
+  // the switch has a time cost; an idle gap in between does not count.
+  let totalContextSwitches = 0;
+  let previousPid: number | null = null;
+  for (const seg of timeline) {
+    if (seg.type === 'idle') previousPid = null;
+    if (seg.type !== 'process') continue;
+    if (previousPid !== null && previousPid !== seg.pid) totalContextSwitches++;
+    previousPid = seg.pid;
+  }
   const cpuIdleTime = timeline
     .filter(s => s.type === 'idle')
     .reduce((sum, s) => sum + s.duration, 0);

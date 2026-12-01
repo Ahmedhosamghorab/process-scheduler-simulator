@@ -4,7 +4,7 @@ import { calculateMetrics } from '../utils/metrics';
 
 export function fcfs(processes: Process[], contextSwitchTime: number = 0): SchedulingResult {
   if (processes.length === 0) {
-    return { timeline: [], processMetrics: [], overallMetrics: calculateMetrics([], processes) };
+    return { timeline: [], processMetrics: [], overallMetrics: calculateMetrics([], processes).overallMetrics };
   }
 
   const sorted = [...processes].sort((a, b) => {

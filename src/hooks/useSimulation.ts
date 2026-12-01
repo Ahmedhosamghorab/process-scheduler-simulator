@@ -1,240 +1,135 @@
-import { useState, useCallback, useRef, useEffect } from 'react';
-import type { Process, SchedulerConfig, SchedulingResult, SimulationStatus } from '../types';
+import { useState, useMemo, useEffect, useCallback } from 'react';
+import type { Process, SchedulerConfig, SchedulingResult, SimulationStatus, ExecutionSegment } from '../types';
 import type { ProcessState } from '../types/process';
 import { runScheduler } from '../engine';
+import { buildTrace, type Frame, type Trace } from '../engine/trace';
 
 export interface SimulationController {
   status: SimulationStatus;
+  /** Where the time cursor is. At t, everything before t has happened. */
   currentTime: number;
-  currentSegmentIndex: number;
+  totalTime: number;
   speed: number;
   result: SchedulingResult | null;
+  /** The segment the CPU is in at the cursor, or null at the very end. */
+  currentSegment: ExecutionSegment | null;
   processStates: Map<number, ProcessState>;
-  start: () => void;
+  /** Step-by-step explanation of the schedule. */
+  trace: Trace;
+  /** The trace at the time cursor. */
+  frame: Frame | null;
+  play: () => void;
   pause: () => void;
-  resume: () => void;
   reset: () => void;
   stepForward: () => void;
   stepBackward: () => void;
+  seek: (time: number) => void;
   setSpeed: (speed: number) => void;
 }
 
-export function useSimulation(
-  processes: Process[],
-  config: SchedulerConfig
-): SimulationController {
-  const [status, setStatus] = useState<SimulationStatus>('idle');
-  const [currentTime, setCurrentTime] = useState(0);
-  const [currentSegmentIndex, setCurrentSegmentIndex] = useState(-1);
-  const [speed, setSpeedState] = useState(1);
-  const [result, setResult] = useState<SchedulingResult | null>(null);
-  const [processStates, setProcessStates] = useState<Map<number, ProcessState>>(new Map());
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+export const SPEEDS = [0.5, 1, 2, 4, 8];
 
-  const updateProcessStates = useCallback((time: number, timeline: SchedulingResult['timeline']) => {
-    const states = new Map<number, ProcessState>();
+/**
+ * The scheduler computes the whole timeline up front; playback only moves a
+ * cursor across it. Every view (Gantt, state board, CPU panel) is derived from
+ * that one number, so stepping backwards is exact and free.
+ */
+export function useSimulation(processes: Process[], config: SchedulerConfig): SimulationController {
+  const result = useMemo(
+    () => (processes.length > 0 ? runScheduler(processes, config) : null),
+    [processes, config]
+  );
+  const totalTime = result?.overallMetrics.totalTime ?? 0;
+  const trace = useMemo(() => buildTrace(processes, result, config), [processes, result, config]);
 
-    processes.forEach(p => {
-      if (p.arrivalTime > time) {
-        states.set(p.pid, 'new');
-      } else {
-        states.set(p.pid, 'ready');
-      }
-    });
+  const [time, setTime] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState(1);
 
-    // Find completed processes
-    const completedPids = new Set<number>();
-    for (const seg of timeline) {
-      if (seg.type === 'process' && seg.pid !== null && seg.endTime <= time) {
-        // Check if this is the last segment for this pid
-        const laterSegments = timeline.filter(
-          s => s.type === 'process' && s.pid === seg.pid && s.startTime >= seg.endTime
-        );
-        if (laterSegments.length === 0) {
-          completedPids.add(seg.pid);
-        }
-      }
-    }
+  // New workload or settings means a new schedule: rewind to the start.
+  const [trackedResult, setTrackedResult] = useState(result);
+  if (trackedResult !== result) {
+    setTrackedResult(result);
+    setTime(0);
+    setPlaying(false);
+  }
 
-    completedPids.forEach(pid => states.set(pid, 'terminated'));
-
-    // Find the currently running process
-    for (const seg of timeline) {
-      if (seg.startTime <= time && seg.endTime > time) {
-        if (seg.type === 'process' && seg.pid !== null) {
-          states.set(seg.pid, 'running');
-        }
-      }
-    }
-
-    // Processes that have arrived but are not running and not terminated are waiting/ready
-    processes.forEach(p => {
-      if (states.get(p.pid) === 'ready' && p.arrivalTime <= time && !completedPids.has(p.pid)) {
-        // Check if it has been started before
-        const hasStarted = timeline.some(
-          s => s.type === 'process' && s.pid === p.pid && s.startTime < time
-        );
-        states.set(p.pid, hasStarted ? 'waiting' : 'ready');
-      }
-    });
-
-    setProcessStates(states);
-  }, [processes]);
-
-  const stopInterval = useCallback(() => {
-    if (intervalRef.current) {
-      clearInterval(intervalRef.current);
-      intervalRef.current = null;
-    }
-  }, []);
-
-  const advanceTime = useCallback((res: SchedulingResult) => {
-    setCurrentTime(prev => {
-      const next = prev + 1;
-      const maxTime = res.timeline.length > 0
-        ? res.timeline[res.timeline.length - 1].endTime
-        : 0;
-
-      if (next > maxTime) {
-        stopInterval();
-        setStatus('completed');
-        setCurrentSegmentIndex(res.timeline.length - 1);
-        updateProcessStates(maxTime, res.timeline);
-        return maxTime;
-      }
-
-      // Find current segment index
-      const segIdx = res.timeline.findIndex(
-        s => s.startTime <= next && s.endTime > next
-      );
-      setCurrentSegmentIndex(segIdx);
-      updateProcessStates(next, res.timeline);
-      return next;
-    });
-  }, [stopInterval, updateProcessStates]);
-
-  const start = useCallback(() => {
-    if (processes.length === 0) return;
-
-    const res = runScheduler(processes, config);
-    setResult(res);
-    setCurrentTime(0);
-    setCurrentSegmentIndex(-1);
-    setStatus('running');
-    updateProcessStates(0, res.timeline);
-
-    stopInterval();
-    intervalRef.current = setInterval(() => {
-      advanceTime(res);
-    }, 1000 / speed);
-  }, [processes, config, speed, stopInterval, advanceTime, updateProcessStates]);
-
-  const pause = useCallback(() => {
-    stopInterval();
-    setStatus('paused');
-  }, [stopInterval]);
-
-  const resume = useCallback(() => {
-    if (!result) return;
-    setStatus('running');
-    const res = result;
-    intervalRef.current = setInterval(() => {
-      advanceTime(res);
-    }, 1000 / speed);
-  }, [result, speed, stopInterval, advanceTime]);
-
-  const reset = useCallback(() => {
-    stopInterval();
-    setStatus('idle');
-    setCurrentTime(0);
-    setCurrentSegmentIndex(-1);
-    setResult(null);
-    setProcessStates(new Map());
-  }, [stopInterval]);
-
-  const stepForward = useCallback(() => {
-    if (!result) {
-      // Run the scheduler first
-      if (processes.length === 0) return;
-      const res = runScheduler(processes, config);
-      setResult(res);
-      setStatus('paused');
-      setCurrentTime(0);
-      setCurrentSegmentIndex(-1);
-      updateProcessStates(0, res.timeline);
-      return;
-    }
-
-    stopInterval();
-    if (status === 'running') setStatus('paused');
-    if (status === 'idle') setStatus('paused');
-
-    const maxTime = result.timeline.length > 0
-      ? result.timeline[result.timeline.length - 1].endTime
-      : 0;
-
-    setCurrentTime(prev => {
-      const next = prev + 1;
-      if (next > maxTime) {
-        setStatus('completed');
-        setCurrentSegmentIndex(result.timeline.length - 1);
-        updateProcessStates(maxTime, result.timeline);
-        return maxTime;
-      }
-      const segIdx = result.timeline.findIndex(
-        s => s.startTime <= next && s.endTime > next
-      );
-      setCurrentSegmentIndex(segIdx);
-      updateProcessStates(next, result.timeline);
-      return next;
-    });
-  }, [result, processes, config, status, stopInterval, updateProcessStates]);
-
-  const stepBackward = useCallback(() => {
-    if (!result) return;
-
-    stopInterval();
-    if (status === 'running') setStatus('paused');
-
-    setCurrentTime(prev => {
-      const next = Math.max(0, prev - 1);
-      const segIdx = result.timeline.findIndex(
-        s => s.startTime <= next && s.endTime > next
-      );
-      setCurrentSegmentIndex(segIdx);
-      updateProcessStates(next, result.timeline);
-      return next;
-    });
-  }, [result, status, stopInterval, updateProcessStates]);
-
-  const setSpeed = useCallback((newSpeed: number) => {
-    setSpeedState(newSpeed);
-    if (status === 'running' && result) {
-      stopInterval();
-      const res = result;
-      intervalRef.current = setInterval(() => {
-        advanceTime(res);
-      }, 1000 / newSpeed);
-    }
-  }, [status, result, stopInterval, advanceTime]);
+  const finished = result !== null && time >= totalTime;
 
   useEffect(() => {
-    return () => stopInterval();
-  }, [stopInterval]);
+    if (!playing || finished) return;
+    const id = setInterval(() => {
+      setTime(t => Math.min(t + 1, totalTime));
+    }, 1000 / speed);
+    return () => clearInterval(id);
+  }, [playing, finished, speed, totalTime]);
+
+  let status: SimulationStatus;
+  if (!result) status = 'idle';
+  else if (finished) status = 'completed';
+  else if (playing) status = 'running';
+  else status = time === 0 ? 'idle' : 'paused';
+
+  const currentSegment = useMemo(
+    () => result?.timeline.find(s => s.startTime <= time && time < s.endTime) ?? null,
+    [result, time]
+  );
+
+  const processStates = useMemo(() => {
+    const states = new Map<number, ProcessState>();
+    if (!result) return states;
+    const completion = new Map(result.processMetrics.map(m => [m.pid, m.completionTime]));
+    for (const p of processes) {
+      if (p.arrivalTime > time) states.set(p.pid, 'new');
+      else if ((completion.get(p.pid) ?? Infinity) <= time) states.set(p.pid, 'terminated');
+      else if (currentSegment?.type === 'process' && currentSegment.pid === p.pid) states.set(p.pid, 'running');
+      // Preempted or not yet dispatched: both sit in the ready queue. This
+      // model has no I/O, so nothing is ever in the waiting state.
+      else states.set(p.pid, 'ready');
+    }
+    return states;
+  }, [result, processes, time, currentSegment]);
+
+  const play = useCallback(() => {
+    if (!result) return;
+    if (finished) setTime(0);
+    setPlaying(true);
+  }, [result, finished]);
+
+  const pause = useCallback(() => setPlaying(false), []);
+
+  const reset = useCallback(() => {
+    setPlaying(false);
+    setTime(0);
+  }, []);
+
+  const seek = useCallback(
+    (t: number) => {
+      setPlaying(false);
+      setTime(Math.max(0, Math.min(Math.round(t), totalTime)));
+    },
+    [totalTime]
+  );
+
+  const stepForward = useCallback(() => seek(time + 1), [seek, time]);
+  const stepBackward = useCallback(() => seek(time - 1), [seek, time]);
 
   return {
     status,
-    currentTime,
-    currentSegmentIndex,
+    currentTime: time,
+    totalTime,
     speed,
     result,
+    currentSegment,
     processStates,
-    start,
+    trace,
+    frame: trace.frames[time] ?? null,
+    play,
     pause,
-    resume,
     reset,
     stepForward,
     stepBackward,
+    seek,
     setSpeed,
   };
 }

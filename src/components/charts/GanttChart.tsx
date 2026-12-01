@@ -1,312 +1,222 @@
-import { useRef, useState, useEffect } from 'react';
-import type { ExecutionSegment } from '../../types';
-import { getProcessColor } from '../../utils/colors';
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import type { ExecutionSegment, Process } from '../../types';
+import { getProcessColor, getProcessEdge, PROCESS_INK } from '../../utils/colors';
+import { useI18n } from '../../i18n/context';
+import type { Dict } from '../../i18n/en';
 
-export interface GanttChartProps {
+interface GanttChartProps {
   timeline: ExecutionSegment[];
+  processes: Process[];
   currentTime: number;
-  isAnimating: boolean;
+  speed: number;
+  playing: boolean;
+  onSeek: (t: number) => void;
 }
 
-const BASE_UNIT_WIDTH = 44;
-const MIN_ZOOM = 50;
-const MAX_ZOOM = 250;
-const ZOOM_STEP = 25;
-const TRACK_PADDING_X = 16;
+const MIN_UNIT = 30; // px per time unit before the chart starts to scroll
+const PAD = 14;
 
-function getSegmentLabel(segment: ExecutionSegment): string {
-  if (segment.type === 'idle') return 'IDLE';
-  if (segment.type === 'context_switch') return 'CS';
-  return segment.pid !== null ? `P${segment.pid}` : 'P?';
+function describe(seg: ExecutionSegment, names: Map<number, string>, g: Dict['gantt']) {
+  const span = g.span(seg.startTime, seg.endTime, seg.duration);
+  if (seg.type === 'idle') return g.idle(span);
+  if (seg.type === 'context_switch') return g.cs(span);
+  return g.runs(names.get(seg.pid!) ?? `P${seg.pid}`, span);
 }
 
-function getSegmentFullName(segment: ExecutionSegment): string {
-  if (segment.type === 'idle') return 'CPU Idle';
-  if (segment.type === 'context_switch') return 'Context Switch';
-  return segment.pid !== null ? `Process P${segment.pid}` : 'Unknown Process';
-}
+export function GanttChart({ timeline, processes, currentTime, speed, playing, onSeek }: GanttChartProps) {
+  const { t, dir } = useI18n();
+  const g = t.gantt;
+  const scroller = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  const [hover, setHover] = useState<number | null>(null);
 
-function getTickStep(unitWidth: number): number {
-  if (unitWidth >= 32) return 1;
-  if (unitWidth >= 18) return 2;
-  if (unitWidth >= 9) return 5;
-  return 10;
-}
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
-export function GanttChart({ timeline, currentTime, isAnimating }: GanttChartProps) {
-  const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const [zoom, setZoom] = useState<number>(100);
-  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  const total = timeline.length ? timeline[timeline.length - 1].endTime : 0;
+  const unit = total > 0 ? Math.max(MIN_UNIT, (width - PAD * 2) / total) : MIN_UNIT;
+  const innerWidth = total * unit + PAD * 2;
+  const x = (t: number) => PAD + t * unit;
+  const names = new Map(processes.map(p => [p.pid, p.name && p.name !== `P${p.pid}` ? p.name : `P${p.pid}`]));
+  const tickEvery = unit >= 26 ? 1 : unit >= 12 ? 2 : 5;
 
-  const unitWidth = (BASE_UNIT_WIDTH * zoom) / 100;
-  const minTime = timeline.length > 0 ? Math.min(0, timeline[0].startTime) : 0;
-  const maxTime = timeline.length > 0 ? timeline[timeline.length - 1].endTime : 0;
-  const totalDuration = Math.max(0, maxTime - minTime);
-  const timelineWidth = totalDuration * unitWidth;
-  const clampedTime = Math.min(Math.max(currentTime, minTime), maxTime);
-  const indicatorOffset = (clampedTime - minTime) * unitWidth;
-
+  // Keep the cursor in view while playing on a narrow screen.
   useEffect(() => {
-    if (!isAnimating || timeline.length === 0) return;
-    const container = scrollContainerRef.current;
-    if (!container) return;
-
-    const indicatorX = TRACK_PADDING_X + indicatorOffset;
-    const viewLeft = container.scrollLeft;
-    const viewRight = viewLeft + container.clientWidth;
-    const margin = Math.min(80, container.clientWidth * 0.2);
-
-    if (indicatorX < viewLeft + margin || indicatorX > viewRight - margin) {
-      const targetScroll = Math.max(0, indicatorX - container.clientWidth / 2);
-      container.scrollTo({
-        left: targetScroll,
-        behavior: 'smooth',
-      });
+    const el = scroller.current;
+    if (!el || !playing) return;
+    const cx = x(currentTime);
+    if (cx < el.scrollLeft + 40 || cx > el.scrollLeft + el.clientWidth - 40) {
+      el.scrollTo({ left: Math.max(0, cx - el.clientWidth / 3), behavior: 'smooth' });
     }
-  }, [currentTime, isAnimating, indicatorOffset, timeline.length]);
-
-  const handleZoomOut = () => {
-    setZoom((prev) => Math.max(MIN_ZOOM, prev - ZOOM_STEP));
-  };
-
-  const handleZoomIn = () => {
-    setZoom((prev) => Math.min(MAX_ZOOM, prev + ZOOM_STEP));
-  };
+    // x depends only on unit, which is covered by width/total.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentTime, playing, width, total]);
 
   if (timeline.length === 0) {
     return (
-      <div className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-800 dark:bg-gray-900">
-        <div className="mb-4 flex items-center justify-between">
-          <h3 className="text-base font-semibold text-gray-900 dark:text-gray-100">
-            Gantt Chart
-          </h3>
-        </div>
-        <div className="flex h-40 flex-col items-center justify-center rounded-lg border border-dashed border-gray-300 bg-gray-50 px-4 text-center dark:border-gray-700 dark:bg-gray-950/50">
-          <p className="text-sm font-medium text-gray-600 dark:text-gray-300">
-            No timeline data available
-          </p>
-          <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-            Configure processes and start the simulation to visualize CPU scheduling.
-          </p>
-        </div>
+      <div className="grid min-h-28 place-items-center rounded-md border border-dashed border-rule px-6 text-center text-ink-soft">
+        <p>{g.empty}</p>
       </div>
     );
   }
 
-  const tickStep = getTickStep(unitWidth);
-  const rulerTicks: number[] = [];
-  for (let t = minTime; t <= maxTime; t += tickStep) {
-    rulerTicks.push(t);
-  }
-  if (rulerTicks[rulerTicks.length - 1] !== maxTime) {
-    rulerTicks.push(maxTime);
-  }
+  const seekFromPointer = (e: MouseEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    onSeek(Math.round((e.clientX - rect.left - PAD) / unit));
+  };
 
-  const boundaryTimes: number[] = [];
-  const seenTimes = new Set<number>();
-  for (const segment of timeline) {
-    if (!seenTimes.has(segment.startTime)) {
-      seenTimes.add(segment.startTime);
-      boundaryTimes.push(segment.startTime);
-    }
-    if (!seenTimes.has(segment.endTime)) {
-      seenTimes.add(segment.endTime);
-      boundaryTimes.push(segment.endTime);
-    }
-  }
+  const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Home') { e.preventDefault(); onSeek(0); }
+    if (e.key === 'End') { e.preventDefault(); onSeek(total); }
+  };
 
-  const hoveredSegment = hoveredIndex !== null ? timeline[hoveredIndex] ?? null : null;
+  const boundaries = Array.from(new Set(timeline.flatMap(s => [s.startTime, s.endTime]))).sort((a, b) => a - b);
+  const transition = playing ? `width ${1 / speed}s linear` : 'width 120ms ease-out';
 
   return (
-    <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-800 dark:bg-gray-900 sm:p-5">
-      {/* Header & Controls */}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <h3 className="text-base font-semibold text-gray-900 dark:text-gray-100">
-            Gantt Chart
-          </h3>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-red-50 px-2.5 py-0.5 text-xs font-medium text-red-700 dark:bg-red-950/60 dark:text-red-300">
-            <span className="h-2 w-2 rounded-full bg-red-500" />
-            t = {currentTime}
-          </span>
-          {hoveredSegment && (
-            <span className="hidden rounded-md bg-gray-100 px-2.5 py-0.5 text-xs text-gray-700 dark:bg-gray-800 dark:text-gray-300 sm:inline-flex">
-              {getSegmentFullName(hoveredSegment)}: {hoveredSegment.startTime} → {hoveredSegment.endTime} (dur: {hoveredSegment.duration})
-            </span>
+    // Time runs left to right in every language.
+    <div dir="ltr">
+      <div
+        ref={scroller}
+        className="scroll-x rounded-md border border-rule bg-paper"
+        role="group"
+        aria-label={g.region(total)}
+        tabIndex={0}
+        onKeyDown={onKey}
+      >
+        <div className="relative select-none" style={{ width: innerWidth, height: 108 }} onClick={seekFromPointer}>
+          {/* Ruler: one tick per time unit */}
+          <div className="absolute inset-x-0 top-0 h-7 border-b border-rule" aria-hidden="true">
+            {Array.from({ length: total + 1 }, (_, t) => (
+              <div key={t} className="absolute top-0 h-full" style={{ left: x(t) }}>
+                <div className={`absolute bottom-0 w-px ${t % 5 === 0 ? 'h-2.5 bg-ink-faint' : 'h-1.5 bg-rule'}`} />
+                {t % tickEvery === 0 && (
+                  <span className="absolute top-1 -translate-x-1/2 font-mono text-[11px] text-ink-faint">{t}</span>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {/* Blocks */}
+          {timeline.map((seg, i) => {
+            const left = x(seg.startTime) + 1;
+            const w = seg.duration * unit - 2;
+            const revealed = Math.max(0, Math.min(1, (currentTime - seg.startTime) / seg.duration));
+            const label = seg.type === 'process' ? names.get(seg.pid!) ?? `P${seg.pid}` : seg.type === 'idle' ? g.idleShort : g.csShort;
+            const isProcess = seg.type === 'process';
+            const fill = isProcess ? getProcessColor(seg.pid!) : undefined;
+            const edge = isProcess ? getProcessEdge(seg.pid!) : undefined;
+            const showLabel = w > 22;
+            return (
+              <div
+                key={i}
+                className="absolute top-[36px] h-[44px]"
+                style={{ left, width: w }}
+                onMouseEnter={() => setHover(i)}
+                onMouseLeave={() => setHover(h => (h === i ? null : h))}
+                aria-hidden="true"
+              >
+                {/* Pencil outline of what is still to come */}
+                <div
+                  className="absolute inset-0 rounded-[5px] border border-dashed"
+                  style={{ borderColor: isProcess ? edge : 'var(--rule)' }}
+                />
+                {/* Highlighter fill up to the cursor */}
+                <div
+                  className={`absolute inset-y-0 left-0 overflow-hidden rounded-[5px] ${seg.type === 'idle' ? 'hatch' : ''}`}
+                  style={{
+                    width: `${revealed * 100}%`,
+                    transition,
+                    background: isProcess ? fill : seg.type === 'context_switch' ? 'var(--switch-fill)' : undefined,
+                    boxShadow: isProcess
+                      ? `inset 0 0 0 1.5px ${edge}`
+                      : seg.type === 'context_switch'
+                        ? 'inset 0 0 0 1.5px var(--switch-stroke)'
+                        : 'inset 0 0 0 1px var(--rule)',
+                  }}
+                />
+                {showLabel && (
+                  <span
+                    className={`absolute inset-0 grid place-items-center truncate px-1 text-center ${
+                      isProcess ? 'text-sm font-bold' : 'font-mono text-xs'
+                    }`}
+                    style={{
+                      color: isProcess ? (revealed > 0 ? PROCESS_INK : 'var(--ink-faint)') : 'var(--ink-soft)',
+                    }}
+                  >
+                    {label}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+
+          {/* Boundary times under the blocks, as on the exercise sheet */}
+          <div className="absolute inset-x-0 top-[84px]" aria-hidden="true">
+            {boundaries.map(t => (
+              <span
+                key={t}
+                className={`absolute -translate-x-1/2 font-mono text-xs ${t <= currentTime ? 'text-ink' : 'text-ink-faint'}`}
+                style={{ left: x(t) }}
+              >
+                {t}
+              </span>
+            ))}
+          </div>
+
+          {/* Time cursor */}
+          <div
+            className="pointer-events-none absolute top-[28px] bottom-5 w-0"
+            style={{ left: x(currentTime), transition: playing ? `left ${1 / speed}s linear` : 'left 120ms ease-out' }}
+            aria-hidden="true"
+          >
+            <div className="absolute top-0 bottom-0 -left-px w-[2px] rounded-full bg-cursor" />
+            <div className="absolute -top-[3px] left-0 size-2.5 -translate-x-1/2 rounded-full bg-cursor" />
+          </div>
+
+          {hover !== null && (
+            <div
+              className="pointer-events-none absolute top-[2px] z-10 -translate-x-1/2 rounded-md border border-rule-strong bg-sheet px-2 py-1 text-xs whitespace-nowrap text-ink"
+              style={{
+                left: Math.min(Math.max(x((timeline[hover].startTime + timeline[hover].endTime) / 2), 110), innerWidth - 110),
+              }}
+            >
+              {describe(timeline[hover], names, g)}
+            </div>
           )}
         </div>
-
-        {/* Zoom Controls */}
-        <div className="flex items-center gap-2">
-          <div className="flex items-center rounded-lg border border-gray-200 bg-gray-50 p-0.5 dark:border-gray-700 dark:bg-gray-800">
-            <button
-              type="button"
-              onClick={handleZoomOut}
-              disabled={zoom <= MIN_ZOOM}
-              aria-label="Zoom out"
-              className="flex h-7 w-7 items-center justify-center rounded-md text-sm font-semibold text-gray-700 transition-colors hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-40 dark:text-gray-200 dark:hover:bg-gray-700"
-            >
-              −
-            </button>
-            <span
-              className="min-w-[3.25rem] text-center font-mono text-xs font-medium text-gray-700 dark:text-gray-200"
-              aria-label="Zoom percentage"
-            >
-              {zoom}%
-            </span>
-            <button
-              type="button"
-              onClick={handleZoomIn}
-              disabled={zoom >= MAX_ZOOM}
-              aria-label="Zoom in"
-              className="flex h-7 w-7 items-center justify-center rounded-md text-sm font-semibold text-gray-700 transition-colors hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-40 dark:text-gray-200 dark:hover:bg-gray-700"
-            >
-              +
-            </button>
-          </div>
-        </div>
       </div>
 
-      {/* Scrollable Timeline Viewport */}
-      <div
-        ref={scrollContainerRef}
-        className="scrollbar-thin relative overflow-x-auto rounded-lg border border-gray-200 bg-gray-50/70 pb-3 pt-2 dark:border-gray-800 dark:bg-gray-950/60"
-      >
-        <div
-          className="relative"
-          style={{
-            width: `${timelineWidth + TRACK_PADDING_X * 2}px`,
-            minWidth: '100%',
-            paddingLeft: `${TRACK_PADDING_X}px`,
-            paddingRight: `${TRACK_PADDING_X}px`,
-          }}
-        >
-          {/* Timeline Ruler */}
-          <div
-            className="relative mb-2 h-6 border-b border-gray-200 dark:border-gray-800"
-            style={{ width: `${timelineWidth}px` }}
-          >
-            {rulerTicks.map((tick) => {
-              const left = (tick - minTime) * unitWidth;
-              return (
-                <div
-                  key={tick}
-                  className="absolute bottom-0 flex -translate-x-1/2 flex-col items-center"
-                  style={{ left: `${left}px` }}
-                >
-                  <span className="font-mono text-[11px] font-medium text-gray-500 dark:text-gray-400">
-                    {tick}
-                  </span>
-                  <span className="mt-0.5 h-1.5 w-px bg-gray-300 dark:bg-gray-700" />
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Execution Blocks Track & Current Time Indicator */}
-          <div
-            className="relative flex h-14 items-center"
-            style={{ width: `${timelineWidth}px` }}
-          >
-            {timeline.map((segment, index) => {
-              const width = Math.max(segment.duration * unitWidth, 1);
-              const left = (segment.startTime - minTime) * unitWidth;
-              const isActive =
-                currentTime >= segment.startTime && currentTime < segment.endTime;
-              const label = getSegmentLabel(segment);
-
-              const isProcess = segment.type === 'process' && segment.pid !== null;
-              const isIdle = segment.type === 'idle';
-              const isContextSwitch = segment.type === 'context_switch';
-
-              let blockClasses =
-                'absolute top-1 bottom-1 flex items-center justify-center overflow-hidden rounded-md border text-xs font-semibold transition-all duration-200 select-none';
-
-              if (isIdle) {
-                blockClasses +=
-                  ' border-gray-400/50 bg-gray-300 text-gray-700 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200';
-              } else if (isContextSwitch) {
-                blockClasses +=
-                  ' border-amber-500/70 bg-amber-400 text-amber-950 dark:border-amber-400/60 dark:bg-amber-500 dark:text-amber-950';
-              } else {
-                blockClasses += ' border-black/10 text-white dark:border-white/15';
-              }
-
-              if (isActive) {
-                blockClasses +=
-                  ' z-10 scale-[1.03] ring-2 ring-gray-900 ring-offset-2 ring-offset-gray-50 shadow-md dark:ring-white dark:ring-offset-gray-950';
-              } else {
-                blockClasses += ' hover:brightness-110';
-              }
-
-              return (
-                <div
-                  key={`${segment.type}-${segment.pid ?? 'none'}-${segment.startTime}-${index}`}
-                  className={blockClasses}
-                  style={{
-                    left: `${left}px`,
-                    width: `${width}px`,
-                    backgroundColor: isProcess ? getProcessColor(segment.pid!) : undefined,
-                  }}
-                  title={`${getSegmentFullName(segment)} | Start: ${segment.startTime}, End: ${segment.endTime}, Duration: ${segment.duration}`}
-                  onMouseEnter={() => setHoveredIndex(index)}
-                  onMouseLeave={() => setHoveredIndex(null)}
-                >
-                  <span className="truncate px-1">{label}</span>
-                </div>
-              );
-            })}
-
-            {/* Current Time Indicator */}
-            <div
-              className="pointer-events-none absolute -top-2 bottom-0 z-20 -translate-x-1/2 transition-all duration-150"
-              style={{ left: `${indicatorOffset}px` }}
-              aria-hidden="true"
-            >
-              <div className="mx-auto h-2.5 w-2.5 rounded-full bg-red-500 shadow-sm ring-2 ring-white dark:ring-gray-950" />
-              <div className="mx-auto h-full w-0.5 bg-red-500 shadow-[0_0_6px_rgba(239,68,68,0.7)]" />
-            </div>
-          </div>
-
-          {/* Start/End Time Markers Below Blocks */}
-          <div
-            className="relative mt-1.5 h-5"
-            style={{ width: `${timelineWidth}px` }}
-          >
-            {boundaryTimes.map((time) => {
-              const left = (time - minTime) * unitWidth;
-              return (
-                <div
-                  key={time}
-                  className="absolute top-0 flex -translate-x-1/2 flex-col items-center"
-                  style={{ left: `${left}px` }}
-                >
-                  <span className="h-1 w-px bg-gray-400 dark:bg-gray-600" />
-                  <span className="font-mono text-[10px] text-gray-500 dark:text-gray-400">
-                    {time}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+      <div dir={dir} className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-soft">
+        <span className="flex items-center gap-2">
+          <span className="h-3.5 w-6 rounded-[3px] border border-dashed border-ink-faint" aria-hidden="true" /> {g.notRun}
+        </span>
+        <span className="flex items-center gap-2">
+          <span className="hatch h-3.5 w-6 rounded-[3px] border border-rule" aria-hidden="true" /> {g.cpuIdle}
+        </span>
+        <span className="flex items-center gap-2">
+          <span
+            className="h-3.5 w-6 rounded-[3px] border-[1.5px]"
+            style={{ background: 'var(--switch-fill)', borderColor: 'var(--switch-stroke)' }}
+            aria-hidden="true"
+          />
+          {g.contextSwitch}
+        </span>
+        <span className="flex items-center gap-2">
+          <span className="h-4 w-[2px] rounded-full bg-cursor" aria-hidden="true" /> {g.cursor}
+        </span>
       </div>
 
-      {/* Legend */}
-      <div className="mt-3 flex flex-wrap items-center gap-4 text-xs text-gray-600 dark:text-gray-400">
-        <div className="flex items-center gap-1.5">
-          <span className="h-3 w-3 rounded-sm bg-gray-300 dark:bg-gray-700" />
-          <span>IDLE</span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <span className="h-3 w-3 rounded-sm bg-amber-400 dark:bg-amber-500" />
-          <span>CS (Context Switch)</span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <span className="h-3 w-0.5 bg-red-500" />
-          <span>Current Time</span>
-        </div>
-      </div>
+      <ol className="sr-only">
+        {timeline.map((seg, i) => (
+          <li key={i}>{describe(seg, names, g)}</li>
+        ))}
+      </ol>
     </div>
   );
 }

@@ -6,6 +6,8 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
+.claude
+Process_Scheduler_Simulator_Phase1_Proposal.pptx
 
 node_modules
 dist

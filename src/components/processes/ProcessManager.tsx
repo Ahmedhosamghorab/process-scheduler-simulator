@@ -1,351 +1,332 @@
-import { useState, useRef, type ChangeEvent, type FormEvent } from 'react';
-import { Shuffle, Trash2, Download, Upload, X, Save } from 'lucide-react';
-import type { Process, ProcessFormData } from '../../types';
-import { ProcessForm } from './ProcessForm';
-import { ProcessTable } from './ProcessTable';
+import { useState, type FormEvent } from 'react';
+import { Check, Pencil, Plus, Shuffle, Trash2, X } from 'lucide-react';
+import type { Process, ProcessFormData, ProcessState } from '../../types';
+import { PRESETS, type WorkloadPreset } from '../../utils/presets';
+import { getProcessColor, getProcessEdge } from '../../utils/colors';
+import { Button, ProcessChip, Sheet, Stepper } from '../ui';
+import { StateBadge } from './StateBadge';
+import { useI18n } from '../../i18n/context';
+import type { ProcessError } from '../../utils/validation';
 
 export interface ProcessManagerProps {
   processes: Process[];
-  onAdd: (data: ProcessFormData) => string[];
-  onEdit: (pid: number, data: ProcessFormData) => string[];
+  processStates: Map<number, ProcessState>;
+  onAdd: (data: ProcessFormData) => ProcessError[];
+  onEdit: (pid: number, data: ProcessFormData) => ProcessError[];
   onDelete: (pid: number) => void;
   onClear: () => void;
+  onRestore: (list: Process[]) => void;
   onGenerate: (count: number) => void;
-  onExport: () => string;
-  onImport: (json: string) => string | null;
+  onPreset: (preset: WorkloadPreset) => void;
 }
 
-export function ProcessManager({
-  processes,
-  onAdd,
-  onEdit,
-  onDelete,
-  onClear,
-  onGenerate,
-  onExport,
-  onImport,
-}: ProcessManagerProps) {
-  const fileInputRef = useRef<HTMLInputElement>(null);
+const MAX_PROCESSES = 20;
 
-  const [editingProcess, setEditingProcess] = useState<Process | null>(null);
-  const [editForm, setEditForm] = useState<ProcessFormData>({
-    arrivalTime: 0,
-    burstTime: 1,
-    priority: 1,
-    name: '',
-  });
-  const [editErrors, setEditErrors] = useState<string[]>([]);
-  const [importError, setImportError] = useState<string | null>(null);
+// Below sm a table row becomes a small card: name and state on top, numbers underneath.
+const ROW_GRID =
+  '@max-md:grid @max-md:grid-cols-[repeat(3,minmax(0,1fr))_auto] @max-md:items-center @max-md:gap-x-3 @max-md:gap-y-2 @max-md:px-4 @max-md:py-3';
 
-  const handleExport = () => {
-    const json = onExport();
-    const blob = new Blob([json], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'processes.json';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+type Notice = { kind: 'error' | 'info'; text: string; undo?: Process[] } | null;
+
+export function ProcessManager(props: ProcessManagerProps) {
+  const { t } = useI18n();
+  const w = t.workload;
+  const { processes, processStates } = props;
+  const label = (p: Process) => p.name ?? `P${p.pid}`;
+  const [editing, setEditing] = useState<number | null>(null);
+  const [notice, setNotice] = useState<Notice>(null);
+
+  const handleClear = () => {
+    const snapshot = processes;
+    props.onClear();
+    setEditing(null);
+    setNotice({ kind: 'info', text: w.removedAll(snapshot.length), undo: snapshot });
   };
 
-  const handleImportClick = () => {
-    setImportError(null);
-    fileInputRef.current?.click();
-  };
-
-  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const content = event.target?.result;
-      if (typeof content === 'string') {
-        const error = onImport(content);
-        setImportError(error);
-      } else {
-        setImportError('Failed to read the selected file.');
-      }
-    };
-    reader.onerror = () => {
-      setImportError('Failed to read the selected file.');
-    };
-    reader.readAsText(file);
-    e.target.value = '';
-  };
-
-  const handleStartEdit = (process: Process) => {
-    setEditingProcess(process);
-    setEditForm({
-      arrivalTime: process.arrivalTime,
-      burstTime: process.burstTime,
-      priority: process.priority,
-      name: process.name ?? '',
-    });
-    setEditErrors([]);
-  };
-
-  const handleCloseEdit = () => {
-    setEditingProcess(null);
-    setEditErrors([]);
-  };
-
-  const handleSaveEdit = (e: FormEvent) => {
-    e.preventDefault();
-    if (!editingProcess) return;
-
-    const errors = onEdit(editingProcess.pid, {
-      ...editForm,
-      name: editForm.name?.trim() || undefined,
-    });
-
-    if (errors.length > 0) {
-      setEditErrors(errors);
-      return;
-    }
-
-    handleCloseEdit();
-  };
+  const presetMatch = PRESETS.find(
+    p =>
+      p.rows.length === processes.length &&
+      p.rows.every(([name, a, b, pr], i) => {
+        const q = processes[i];
+        return q && q.name === name && q.arrivalTime === a && q.burstTime === b && q.priority === pr;
+      })
+  );
 
   return (
-    <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
-      {/* Header & Action Buttons Bar */}
-      <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-            Process Manager
-          </h2>
-          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-            {processes.length} {processes.length === 1 ? 'process' : 'processes'}
-          </span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => onGenerate(5)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium text-white bg-purple-600 hover:bg-purple-700 active:bg-purple-800 transition-colors shadow-xs cursor-pointer"
+    <Sheet
+      id="workload"
+      className="@container"
+      title={w.title}
+      note={processes.length === 0 ? w.empty : w.count(processes.length)}
+      bodyClassName=""
+      aside={
+        <>
+          <label htmlFor="preset" className="sr-only">
+            {w.loadExample}
+          </label>
+          <select
+            id="preset"
+            className="field min-h-9 w-auto py-1 text-sm font-bold"
+            value={presetMatch?.id ?? ''}
+            onChange={e => {
+              const preset = PRESETS.find(p => p.id === e.target.value);
+              if (preset) {
+                props.onPreset(preset);
+                setEditing(null);
+                setNotice({ kind: 'info', text: w.presets[preset.id]?.description ?? preset.description });
+              }
+            }}
           >
-            <Shuffle className="w-4 h-4" />
-            Random (5)
-          </button>
-
-          <button
-            type="button"
-            onClick={handleExport}
-            disabled={processes.length === 0}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
-          >
-            <Download className="w-4 h-4" />
-            Export
-          </button>
-
-          <button
-            type="button"
-            onClick={handleImportClick}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
-          >
-            <Upload className="w-4 h-4" />
-            Import
-          </button>
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".json,application/json"
-            onChange={handleFileChange}
-            className="hidden"
-            aria-label="Import processes JSON file"
-          />
-
-          <button
-            type="button"
-            onClick={onClear}
-            disabled={processes.length === 0}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium text-white bg-red-600 hover:bg-red-700 active:bg-red-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-xs cursor-pointer"
-          >
-            <Trash2 className="w-4 h-4" />
-            Clear All
-          </button>
-        </div>
-      </div>
-
-      {/* Main Content */}
-      <div className="p-6 space-y-6">
-        {importError && (
-          <div
-            role="alert"
-            className="flex items-center justify-between gap-3 px-4 py-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-sm text-red-700 dark:text-red-300"
-          >
-            <span>{importError}</span>
+            <option value="" disabled>
+              {w.loadPlaceholder}
+            </option>
+            {PRESETS.map(p => (
+              <option key={p.id} value={p.id}>
+                {w.presets[p.id]?.name ?? p.name}
+              </option>
+            ))}
+          </select>
+          <Button size="sm" onClick={() => { props.onGenerate(5); setEditing(null); setNotice(null); }}>
+            <Shuffle /> {w.random}
+          </Button>
+        </>
+      }
+    >
+      {notice && (
+        <div
+          role={notice.kind === 'error' ? 'alert' : 'status'}
+          className={`flex items-start justify-between gap-3 border-b border-rule px-4 py-2.5 text-sm sm:px-5 ${
+            notice.kind === 'error' ? 'bg-bad-wash text-bad' : 'bg-warn-wash text-ink'
+          }`}
+        >
+          <span className="pt-1">{notice.text}</span>
+          <span className="flex shrink-0 items-center gap-1">
+            {notice.undo && (
+              <Button
+                size="sm"
+                tone="quiet"
+                onClick={() => {
+                  props.onRestore(notice.undo!);
+                  setNotice(null);
+                }}
+              >
+                {w.undo}
+              </Button>
+            )}
             <button
               type="button"
-              onClick={() => setImportError(null)}
-              className="p-1 rounded hover:bg-red-100 dark:hover:bg-red-900/50 transition-colors cursor-pointer"
-              aria-label="Dismiss import error"
+              onClick={() => setNotice(null)}
+              className="grid size-8 place-items-center rounded text-ink-soft hover:bg-sheet/60 hover:text-ink"
+              aria-label={w.dismiss}
             >
-              <X className="w-4 h-4" />
+              <X className="size-4" />
             </button>
-          </div>
-        )}
-
-        <ProcessForm onAdd={onAdd} />
-
-        <ProcessTable
-          processes={processes}
-          onEdit={handleStartEdit}
-          onDelete={onDelete}
-        />
-      </div>
-
-      {/* Inline Edit Modal */}
-      {editingProcess && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="edit-process-title"
-        >
-          <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-xl overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-              <h3
-                id="edit-process-title"
-                className="text-base font-semibold text-slate-900 dark:text-slate-100"
-              >
-                Edit Process P{editingProcess.pid}
-              </h3>
-              <button
-                type="button"
-                onClick={handleCloseEdit}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                aria-label="Close edit modal"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveEdit} className="p-6 space-y-4">
-              {editErrors.length > 0 && (
-                <div
-                  role="alert"
-                  className="p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-sm text-red-700 dark:text-red-300 space-y-1"
-                >
-                  {editErrors.map((err, idx) => (
-                    <p key={idx}>{err}</p>
-                  ))}
-                </div>
-              )}
-
-              <div>
-                <label
-                  htmlFor="edit-process-name"
-                  className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
-                >
-                  Process Name
-                </label>
-                <input
-                  id="edit-process-name"
-                  type="text"
-                  value={editForm.name ?? ''}
-                  onChange={(e) =>
-                    setEditForm((prev) => ({ ...prev, name: e.target.value }))
-                  }
-                  placeholder={`P${editingProcess.pid}`}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label
-                    htmlFor="edit-arrival-time"
-                    className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
-                  >
-                    Arrival Time
-                  </label>
-                  <input
-                    id="edit-arrival-time"
-                    type="number"
-                    min={0}
-                    value={editForm.arrivalTime}
-                    onChange={(e) =>
-                      setEditForm((prev) => ({
-                        ...prev,
-                        arrivalTime: e.target.value === '' ? 0 : Number(e.target.value),
-                      }))
-                    }
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="edit-burst-time"
-                    className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
-                  >
-                    Burst Time
-                  </label>
-                  <input
-                    id="edit-burst-time"
-                    type="number"
-                    min={1}
-                    value={editForm.burstTime}
-                    onChange={(e) =>
-                      setEditForm((prev) => ({
-                        ...prev,
-                        burstTime: e.target.value === '' ? 0 : Number(e.target.value),
-                      }))
-                    }
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="edit-priority"
-                    className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1"
-                  >
-                    Priority
-                  </label>
-                  <input
-                    id="edit-priority"
-                    type="number"
-                    min={0}
-                    value={editForm.priority}
-                    onChange={(e) =>
-                      setEditForm((prev) => ({
-                        ...prev,
-                        priority: e.target.value === '' ? 0 : Number(e.target.value),
-                      }))
-                    }
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-              </div>
-
-              <div className="pt-2 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={handleCloseEdit}
-                  className="px-4 py-2 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 active:bg-blue-800 transition-colors shadow-xs cursor-pointer"
-                >
-                  <Save className="w-4 h-4" />
-                  Save Changes
-                </button>
-              </div>
-            </form>
-          </div>
+          </span>
         </div>
       )}
-    </div>
+
+      {processes.length > 0 && (
+        <div className="@md:overflow-x-auto">
+          <table className="w-full text-start @max-md:block @md:min-w-[540px]">
+            <caption className="sr-only">{w.caption}</caption>
+            <thead className="@max-md:sr-only">
+              <tr className="border-b border-rule text-sm text-ink-soft">
+                <th scope="col" className="py-2 pe-2 ps-4 font-bold sm:ps-5">{w.process}</th>
+                <th scope="col" className="w-28 px-2 py-2 font-bold">{w.arrivesAt}</th>
+                <th scope="col" className="w-28 px-2 py-2 font-bold">{w.burst}</th>
+                <th scope="col" className="w-28 px-2 py-2 font-bold">{w.priority}</th>
+                <th scope="col" className="w-28 px-2 py-2 font-bold">{w.state}</th>
+                <th scope="col" className="w-24 py-2 pe-4 ps-2 sm:pe-5"><span className="sr-only">{w.actions}</span></th>
+              </tr>
+            </thead>
+            <tbody className="@max-md:block">
+              {processes.map(p =>
+                editing === p.pid ? (
+                  <EditRow
+                    key={p.pid}
+                    process={p}
+                    onCancel={() => setEditing(null)}
+                    onSave={data => {
+                      const errors = props.onEdit(p.pid, data);
+                      if (errors.length === 0) setEditing(null);
+                      return errors;
+                    }}
+                  />
+                ) : (
+                  <tr key={p.pid} className={`border-b border-rule/70 last:border-b-0 hover:bg-sunk/60 ${ROW_GRID}`}>
+                    <td className="py-2 pe-2 ps-4 @max-md:order-1 @max-md:col-span-2 @max-md:p-0 sm:ps-5">
+                      <ProcessChip pid={p.pid} name={p.name} fill={getProcessColor(p.pid)} edge={getProcessEdge(p.pid)} />
+                      {p.name && p.name !== `P${p.pid}` && (
+                        <span className="ms-2 font-mono text-xs text-ink-faint">P{p.pid}</span>
+                      )}
+                    </td>
+                    <td data-label={w.arrivesAt} className="px-2 py-2 font-mono @max-md:order-4 @max-md:p-0 @max-md:before:block @max-md:before:font-sans @max-md:before:text-xs @max-md:before:text-ink-faint @max-md:before:content-[attr(data-label)]">t = {p.arrivalTime}</td>
+                    <td data-label={w.burst} className="px-2 py-2 font-mono @max-md:order-5 @max-md:p-0 @max-md:before:block @max-md:before:font-sans @max-md:before:text-xs @max-md:before:text-ink-faint @max-md:before:content-[attr(data-label)]">{p.burstTime}</td>
+                    <td data-label={w.priority} className="px-2 py-2 font-mono @max-md:order-6 @max-md:p-0 @max-md:before:block @max-md:before:font-sans @max-md:before:text-xs @max-md:before:text-ink-faint @max-md:before:content-[attr(data-label)]">{p.priority}</td>
+                    <td className="px-2 py-2 @max-md:order-2 @max-md:p-0">
+                      <StateBadge state={processStates.get(p.pid) ?? 'new'} />
+                    </td>
+                    <td className="py-1 pe-3 ps-2 text-end whitespace-nowrap @max-md:order-3 @max-md:row-span-2 @max-md:self-center @max-md:p-0 sm:pe-4">
+                      <button
+                        type="button"
+                        onClick={() => setEditing(p.pid)}
+                        className="inline-grid size-9 place-items-center rounded text-ink-soft hover:bg-sheet hover:text-ink"
+                        aria-label={w.edit(label(p))}
+                      >
+                        <Pencil className="size-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          props.onDelete(p.pid);
+                          setNotice({ kind: 'info', text: w.removed(label(p)), undo: processes });
+                        }}
+                        className="inline-grid size-9 place-items-center rounded text-ink-soft hover:bg-bad-wash hover:text-bad"
+                        aria-label={w.remove(label(p))}
+                      >
+                        <Trash2 className="size-4" />
+                      </button>
+                    </td>
+                  </tr>
+                )
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {processes.length < MAX_PROCESSES ? (
+        <AddForm onAdd={props.onAdd} nextPid={processes.reduce((m, p) => Math.max(m, p.pid), 0) + 1} />
+      ) : (
+        <p className="border-t border-rule px-4 py-3 text-sm text-ink-soft sm:px-5">
+          {w.max(MAX_PROCESSES)}
+        </p>
+      )}
+
+      <div className="flex items-center justify-end border-t border-rule bg-sunk/60 px-4 py-2 sm:px-5">
+        <Button size="sm" tone="quiet" onClick={handleClear} disabled={processes.length === 0} className="hover:!text-bad">
+          <Trash2 /> {w.clearAll}
+        </Button>
+      </div>
+    </Sheet>
+  );
+}
+
+function AddForm({ onAdd, nextPid }: { onAdd: (d: ProcessFormData) => ProcessError[]; nextPid: number }) {
+  const { t } = useI18n();
+  const w = t.workload;
+  const [form, setForm] = useState<ProcessFormData>({ arrivalTime: 0, burstTime: 3, priority: 1 });
+  const [errors, setErrors] = useState<ProcessError[]>([]);
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    // New processes are named by their number (P1, P2, ...). Random gives named ones.
+    const errs = onAdd(form);
+    setErrors(errs);
+    if (errs.length === 0) setForm(f => ({ ...f, arrivalTime: f.arrivalTime + 1 }));
+  };
+
+  const fields: [keyof ProcessFormData, string, string, number, number][] = [
+    ['arrivalTime', w.arrivesAt, w.spoken.arrivalTime, 0, 999],
+    ['burstTime', w.burst, w.spoken.burstTime, 1, 50],
+    ['priority', w.priority, w.spoken.priority, 0, 99],
+  ];
+
+  return (
+    <form onSubmit={submit} className="border-t border-rule px-4 py-3 sm:px-5" aria-label={w.addForm}>
+      <div className="grid grid-cols-3 gap-2">
+        {fields.map(([key, label, spoken, min, max]) => (
+          <div key={key} className="min-w-0">
+            <label htmlFor={`add-${key}`} className="mb-1 block text-xs font-bold text-ink-soft">
+              {label}
+            </label>
+            <Stepper
+              id={`add-${key}`}
+              label={spoken}
+              min={min}
+              max={max}
+              value={form[key] as number}
+              onChange={n => setForm({ ...form, [key]: n })}
+            />
+          </div>
+        ))}
+      </div>
+      <Button type="submit" tone="primary" size="sm" className="mt-2.5 w-full">
+        <Plus /> {w.add(nextPid)}
+      </Button>
+      {errors.length > 0 && (
+        <p role="alert" className="mt-2 text-sm text-bad">
+          {errors.map(e => w.errors[e]).join(' ')}
+        </p>
+      )}
+    </form>
+  );
+}
+
+function EditRow({
+  process,
+  onSave,
+  onCancel,
+}: {
+  process: Process;
+  onSave: (d: ProcessFormData) => ProcessError[];
+  onCancel: () => void;
+}) {
+  const { t } = useI18n();
+  const w = t.workload;
+  const [form, setForm] = useState<ProcessFormData>({
+    name: process.name ?? '',
+    arrivalTime: process.arrivalTime,
+    burstTime: process.burstTime,
+    priority: process.priority,
+  });
+  const [errors, setErrors] = useState<ProcessError[]>([]);
+  const save = () => setErrors(onSave(form));
+  const id = `edit-${process.pid}`;
+
+  return (
+    <tr
+      className={`border-b border-rule/70 bg-pen-wash/40 ${ROW_GRID}`}
+      onKeyDown={e => {
+        if (e.key === 'Enter') { e.preventDefault(); save(); }
+        if (e.key === 'Escape') onCancel();
+      }}
+    >
+      <td className="py-2 pe-2 ps-4 align-top @max-md:order-1 @max-md:col-span-3 @max-md:p-0 sm:ps-5">
+        <div className="flex min-h-9 items-center">
+          <ProcessChip pid={process.pid} name={process.name} fill={getProcessColor(process.pid)} edge={getProcessEdge(process.pid)} />
+        </div>
+        {errors.length > 0 && <p role="alert" className="mt-1 text-xs text-bad">{errors.map(e => w.errors[e]).join(' ')}</p>}
+      </td>
+      <td data-label={w.arrivesAt} className="px-2 py-2 align-top @max-md:order-4 @max-md:p-0 @max-md:before:block @max-md:before:font-sans @max-md:before:text-xs @max-md:before:text-ink-faint @max-md:before:content-[attr(data-label)]">
+        <Stepper id={`${id}-arrival`} label={w.spoken.arrivalTime} value={form.arrivalTime} onChange={n => setForm({ ...form, arrivalTime: n })} />
+      </td>
+      <td data-label={w.burst} className="px-2 py-2 align-top @max-md:order-5 @max-md:p-0 @max-md:before:block @max-md:before:font-sans @max-md:before:text-xs @max-md:before:text-ink-faint @max-md:before:content-[attr(data-label)]">
+        <Stepper id={`${id}-burst`} label={w.spoken.burstTime} min={1} max={50} value={form.burstTime} onChange={n => setForm({ ...form, burstTime: n })} />
+      </td>
+      <td data-label={w.priority} className="px-2 py-2 align-top @max-md:order-6 @max-md:p-0 @max-md:before:block @max-md:before:font-sans @max-md:before:text-xs @max-md:before:text-ink-faint @max-md:before:content-[attr(data-label)]">
+        <Stepper id={`${id}-priority`} label={w.spoken.priority} max={99} value={form.priority} onChange={n => setForm({ ...form, priority: n })} />
+      </td>
+      <td className="px-2 py-2 align-top text-sm text-ink-soft @max-md:hidden">{w.editing}</td>
+      <td className="py-2 pe-3 ps-2 text-end align-top whitespace-nowrap @max-md:order-2 @max-md:p-0 sm:pe-4">
+        <button
+          type="button"
+          onClick={save}
+          className="inline-grid size-9 place-items-center rounded bg-pen text-pen-ink hover:brightness-110"
+          aria-label={w.save}
+        >
+          <Check className="size-4" />
+        </button>
+        <button
+          type="button"
+          onClick={onCancel}
+          className="ms-1 inline-grid size-9 place-items-center rounded text-ink-soft hover:bg-sheet hover:text-ink"
+          aria-label={w.cancel}
+        >
+          <X className="size-4" />
+        </button>
+      </td>
+    </tr>
   );
 }
 

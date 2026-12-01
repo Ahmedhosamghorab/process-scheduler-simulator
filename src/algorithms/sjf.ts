@@ -13,6 +13,12 @@ export function sjf(processes: Process[], contextSwitchTime: number = 0): Schedu
   let currentTime = 0;
   let lastPid: number | null = null;
 
+  const rank = (a: Process, b: Process) => {
+    if (a.burstTime !== b.burstTime) return a.burstTime - b.burstTime;
+    if (a.arrivalTime !== b.arrivalTime) return a.arrivalTime - b.arrivalTime;
+    return a.pid - b.pid;
+  };
+
   while (completed.size < processes.length) {
     const available = remaining.filter(
       p => p.arrivalTime <= currentTime && !completed.has(p.pid)
@@ -35,13 +41,9 @@ export function sjf(processes: Process[], contextSwitchTime: number = 0): Schedu
       continue;
     }
 
-    available.sort((a, b) => {
-      if (a.burstTime !== b.burstTime) return a.burstTime - b.burstTime;
-      if (a.arrivalTime !== b.arrivalTime) return a.arrivalTime - b.arrivalTime;
-      return a.pid - b.pid;
-    });
+    available.sort(rank);
 
-    const selected = available[0];
+    let selected = available[0];
 
     if (contextSwitchTime > 0 && lastPid !== null && lastPid !== selected.pid) {
       timeline.push({
@@ -52,6 +54,11 @@ export function sjf(processes: Process[], contextSwitchTime: number = 0): Schedu
         duration: contextSwitchTime,
       });
       currentTime += contextSwitchTime;
+      // The dispatcher loads the next process at the end of the switch, so a
+      // process that arrived during the switch is considered too.
+      const readyNow = remaining.filter(p => p.arrivalTime <= currentTime && !completed.has(p.pid));
+      readyNow.sort(rank);
+      selected = readyNow[0];
     }
 
     timeline.push({

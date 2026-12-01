@@ -7,6 +7,10 @@ export function roundRobin(processes: Process[], timeQuantum: number, contextSwi
     return { timeline: [], processMetrics: [], overallMetrics: calculateMetrics([], processes).overallMetrics };
   }
 
+  if (!Number.isFinite(timeQuantum) || timeQuantum <= 0) {
+    throw new Error('Time quantum must be a positive number');
+  }
+
   const remaining = new Map<number, number>();
   processes.forEach(p => remaining.set(p.pid, p.burstTime));
 
