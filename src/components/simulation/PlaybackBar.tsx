@@ -47,7 +47,7 @@ export function PlaybackBar({ sim }: { sim: SimulationController }) {
       : status === 'running'
         ? pb.running
         : status === 'paused'
-          ? pb.paused
+          ? 'Paused.'
           : '';
 
   return (

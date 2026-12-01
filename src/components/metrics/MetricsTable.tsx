@@ -43,13 +43,13 @@ export function MetricsTable({
   const { t } = useI18n();
   const r = t.results;
   const names = new Map(processes.map(p => [p.pid, p.name]));
-  const cols: [string, string][] = [
-    [r.arrives, ''],
-    [r.burst, ''],
-    [r.finishes, r.finishesHint],
-    [r.turnaround, r.turnaroundHint],
-    [r.waiting, r.waitingHint],
-    [r.response, r.responseHint],
+  const cols = [
+    r.arrives,
+    r.burst,
+    r.finishes,
+    r.turnaround,
+    r.waiting,
+    r.response,
   ];
 
   return (
@@ -61,10 +61,9 @@ export function MetricsTable({
           <thead>
             <tr className="border-b border-rule bg-sunk/70 text-sm">
               <th scope="col" className="px-3 py-2 text-start font-bold">{r.process}</th>
-              {cols.map(([c, hint]) => (
+              {cols.map(c => (
                 <th key={c} scope="col" className="px-3 py-2 align-bottom font-bold">
                   {c}
-                  {hint && <span className="block text-[11px] font-normal text-ink-faint">{hint}</span>}
                 </th>
               ))}
             </tr>
